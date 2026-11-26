@@ -115,6 +115,41 @@ class RetroTest(unittest.TestCase):
         self.assertTrue(action['done'])
         self.assertEqual(action['owner'], 'Lin')
 
+    def test_facilitator_can_add_and_rename_columns_without_moving_notes(self):
+        note = self.add()
+        self.act('rename-column', self.guest, 403, lane='change', label='Friction')
+        self.act('add-column', self.guest, 403, label='Wins')
+        self.act('rename-column', status=400, lane='change', label=' ')
+        self.act('rename-column', lane='change', label='Friction')
+        result = self.act('add-column', label='Wins')
+        self.assertEqual(result['tickets'][0]['id'], note)
+        self.assertEqual(result['tickets'][0]['lane'], 'change')
+        columns = self.snapshot()['columns']
+        self.assertEqual([c['label'] for c in columns], ['What worked', 'Friction', 'What to try', 'Wins'])
+        self.assertEqual(self.snapshot()['counts'][columns[-1]['id']], 0)
+        self.stop()
+        self.start()
+        self.assertEqual(self.snapshot()['columns'], columns)
+
+    def test_move_ticket_respects_visibility_and_preserves_votes(self):
+        note = self.add(anonymous=True)
+        guest_note = self.act('ticket', self.guest, lane='keep', text='Guest note')['tickets'][0]['id']
+        self.act('move', id=guest_note, lane='try', status=403)
+        self.act('move', self.guest, id=guest_note, lane='try')
+        self.act('move', self.guest, 403, id=note, lane='keep')
+        self.act('move', status=400, id=note, lane='missing')
+        custom = self.act('add-column', label='Experiments')['columns'][-1]['id']
+        self.act('move', id=note, lane=custom)
+        self.assertEqual([ticket['id'] for ticket in self.snapshot()['tickets']], [guest_note])
+        self.assertEqual(self.snapshot()['counts'][custom], 1)
+        self.assertEqual(self.snapshot()['counts']['change'], 0)
+        self.act('phase', phase='vote')
+        self.act('vote', self.guest, id=note, on=True)
+        self.act('phase', phase='discuss')
+        self.act('move', id=note, lane='keep')
+        moved = next(ticket for ticket in self.snapshot()['tickets'] if ticket['id'] == note)
+        self.assertEqual((moved['id'], moved['lane'], moved['votes'], moved['author']), (note, 'keep', 1, None))
+
     def test_validation_and_room_boundaries(self):
         self.act('ticket', status=400, text='  ', lane='change')
         self.act('ticket', status=400, text='Hello', lane='invalid')

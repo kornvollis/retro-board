@@ -8,18 +8,14 @@ const notice = $('#notice');
 const codePattern = /^[A-HJ-NP-Z2-9]{8}$/;
 const routeCode = location.pathname.match(/^\/r\/([A-HJ-NP-Z2-9]{8})$/)?.[1];
 const stages = ['write', 'vote', 'discuss'];
-const lanes = {
-  keep: ['What worked', 'Keep doing this.'],
-  change: ['What got in the way', 'Make the friction visible.'],
-  try: ['What to try', 'Bring an experiment.'],
-};
+const MAX_COLUMNS = 9;
 const nextPhase = {write: ['vote', 'Open voting'], vote: ['discuss', 'Reveal results']};
 const guides = {
   write: ['Quiet writing.', 'Add your thoughts. Teammates can see the counts, not your tickets, until voting opens.'],
   vote: ['Dot voting.', 'Pick the tickets worth discussing. Totals stay hidden until the facilitator reveals them.'],
   discuss: ['Discuss & decide.', 'Start with the top-voted tickets and give each next step an owner.'],
 };
-let board, timer, toastTimer, polling = false, writing = false, signing = false, connected = true;
+let board, timer, toastTimer, dragging, polling = false, writing = false, signing = false, connected = true;
 
 function esc(value) {
   return String(value).replace(/[&<>"']/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char]));
@@ -138,11 +134,11 @@ function onBoard(result) {
   renderBoard();
 }
 async function refresh() {
-  if (polling || writing || !rooms[routeCode]?.token) return;
+  if (polling || writing || dragging || !rooms[routeCode]?.token) return;
   polling = true;
   try {
     const result = await api(`/api/rooms/${routeCode}`, null, rooms[routeCode].token);
-    if (!writing) onBoard(result);
+    if (!writing && !dragging) onBoard(result);
     setConnection(true);
   } catch (error) {
     if ([401, 404].includes(error.status)) {
@@ -166,6 +162,9 @@ async function mutate(op, fields) {
     setConnection(true);
   } finally { writing = false; }
 }
+function canMove(note) {
+  return note.mine || (board.you.host && board.phase !== 'write');
+}
 function noteHtml(note) {
   const {id, mine, author, voted, votes} = note;
   let control = '';
@@ -174,19 +173,23 @@ function noteHtml(note) {
     `aria-pressed="${voted}" aria-label="${voted ? 'Remove vote' : 'Vote'}: ${esc(note.text)}" ${!voted && !board.remaining ? 'disabled' : ''}`);
   if (board.phase === 'discuss') control = `<span class="score">● ${votes} ${votes === 1 ? 'vote' : 'votes'}</span>` +
     (board.you.host && !board.actions.some(action => action.id === id) ? button('+ Action', `action:${id}`, 'small') : '');
-  return `<article class="note"><p>${esc(note.text)}</p><div class="note-foot">
+  const movable = canMove(note);
+  if (movable) control += button('Move ↗', `move:${id}`, 'small move', `aria-label="Move ticket: ${esc(note.text)}"`);
+  return `<article class="note"${movable ? ` draggable="true" data-ticket="${id}"` : ''}><p>${esc(note.text)}</p><div class="note-foot">
     <span class="by">${esc(author || 'Anonymous')}${mine ? ' · you' : ''}</span><div class="cluster">${control}</div></div></article>`;
 }
-function laneHtml(key, [label, hint]) {
+function laneHtml({id: key, label, hint}) {
   const notes = board.tickets.filter(note => note.lane === key);
   if (board.phase === 'discuss') notes.sort((a, b) => b.votes - a.votes);
   const hidden = board.counts[key] - notes.length;
   const blank = board.phase === 'write' ? 'Nothing from you yet.' : 'No tickets in this lane.';
-  return `<section class="lane ${key}" aria-labelledby="lane-${key}"><div class="lane-head">
-    <h2 id="lane-${key}">${label}</h2><span class="count" aria-label="${board.counts[key]} tickets">${board.counts[key]}</span><p>${hint}</p></div>
+  return `<section class="lane ${key}" data-lane="${key}" aria-labelledby="lane-${key}"><div class="lane-head">
+    <h2 id="lane-${key}">${esc(label)}</h2><div class="column-tools"><span class="count" aria-label="${board.counts[key]} tickets">${board.counts[key]}</span>
+    ${board.you.host ? button('✎', `rename:${key}`, 'small rename', `aria-label="Rename column: ${esc(label)}" title="Rename column"`) : ''}</div>
+    ${hint ? `<p>${esc(hint)}</p>` : ''}</div>
     <div class="pile">${notes.map(noteHtml).join('')}${hidden ? `<p class="empty">${hidden} ${hidden === 1 ? 'ticket' : 'tickets'} hidden until voting.</p>` : ''}
       ${!notes.length && !hidden ? `<p class="empty">${blank}</p>` : ''}
-      ${board.phase === 'write' ? button('+ Add ticket', `note:${key}`, 'add', `aria-label="Add ticket: ${label}"`) : ''}
+      ${board.phase === 'write' ? button('+ Add ticket', `note:${key}`, 'add', `aria-label="Add ticket: ${esc(label)}"`) : ''}
     </div></section>`;
 }
 function actionsHtml() {
@@ -211,12 +214,13 @@ function renderBoard() {
     <div class="room-meta"><div class="avatars" aria-label="Participants">${avatars}</div><small>${people.length} joined${you.host ? ' · You facilitate' : ` · ${esc(you.name)}`}</small></div></div>
     <div class="phase-bar"><ol class="stages" aria-label="Retro phases">${stages.map((stage, i) => `<li class="stage${stage === phase ? ' active' : ''}" ${stage === phase ? 'aria-current="step"' : ''}><span>0${i + 1}</span>${stageLabels[i]}</li>`).join('')}</ol>
       <div class="cluster">${endsAt ? '<span id="timer" class="timer" aria-label="Shared countdown"></span>' : ''}
+      ${you.host && board.columns.length < MAX_COLUMNS ? button('+ Add column', 'add-column', 'small') : ''}
       ${you.host ? button(endsAt ? 'Timer settings' : 'Set timer', 'timer', 'small') : ''}
       ${you.host && next ? button(`${next[1]} →`, 'phase', 'small primary') : ''}
       ${phase === 'discuss' ? button('↓ Export recap', 'export', 'small') : ''}</div></div>
     <div class="guide"><p><strong>${guideTitle}</strong> ${guideText}</p>
       ${phase === 'vote' ? `<div class="dots" aria-label="${remaining} of ${budget} votes left">${Array.from({length:budget}, (_,i) => `<i aria-hidden="true" class="${i >= remaining ? 'spent' : ''}"></i>`).join('')} <span aria-hidden="true">${remaining} left</span></div>` : ''}</div>
-    <div class="board">${Object.entries(lanes).map(([key, labels]) => laneHtml(key, labels)).join('')}</div>${actionsHtml()}`;
+    <div class="board">${board.columns.map(laneHtml).join('')}</div>${actionsHtml()}`;
   timer = $('#timer');
   tick();
   if (key) app.querySelector(`[data-key="${key}"]`)?.focus({preventScroll:true});
@@ -249,7 +253,7 @@ function exportBoard() {
   const lines = [`# ${md(board.title)}`, '', '## Action items'];
   if (!board.actions.length) lines.push('No action items.');
   board.actions.forEach(a => lines.push(`- [${a.done ? 'x' : ' '}] ${md(a.text)} — ${md(a.owner)}`));
-  Object.entries(lanes).forEach(([key, [label]]) => {
+  board.columns.forEach(({id: key, label}) => {
     lines.push('', `## ${label}`);
     board.tickets.filter(n => n.lane === key).sort((a,b) => b.votes-a.votes)
       .forEach(n => lines.push(`- **${n.votes} ${n.votes === 1 ? 'vote' : 'votes'}** — ${md(n.text)}`));
@@ -271,10 +275,21 @@ app.addEventListener('click', async event => {
     form('Create a retro', '<label>Retro title<input name="title" required maxlength="80" placeholder="e.g. Sprint 32 retro"></label>' + nameField,
       'Create retro', data => signIn('/api/rooms', Object.fromEntries(data)));
   } else if (cmd === 'join') joinForm();
-  else if (cmd === 'note') {
+  else if (cmd === 'rename' || cmd === 'add-column') {
+    const column = board.columns.find(c => c.id === id);
+    form(column ? 'Rename column' : 'Add a column',
+      `<label>Column name<input name="label" required maxlength="48" value="${esc(column?.label || '')}" placeholder="e.g. Open questions"></label>`,
+      column ? 'Save name' : 'Add column',
+      data => mutate(column ? 'rename-column' : 'add-column', {lane:id, label:data.get('label')}));
+  } else if (cmd === 'move' && note && canMove(note)) {
+    const choices = board.columns.filter(c => c.id !== note.lane);
+    form('Move ticket', `<label>Destination column<select name="lane">${choices.map(c =>
+      `<option value="${c.id}">${esc(c.label)}</option>`).join('')}</select></label>`,
+      'Move ticket', data => moveTicket(note.id, data.get('lane')), `<p class="muted">${esc(note.text)}</p>`);
+  } else if (cmd === 'note') {
     form(`Add a ticket`, '<label>Ticket<textarea name="text" required maxlength="600" placeholder="One thought per ticket…"></textarea></label>' +
       '<label class="check"><input name="anonymous" type="checkbox"> Hide my name on this ticket</label>', 'Add ticket',
-      data => mutate('ticket', {lane:id, text:data.get('text'), anonymous:data.has('anonymous')}), `<p class="muted">${lanes[id][0]} · Visible to others after writing ends.</p>`);
+      data => mutate('ticket', {lane:id, text:data.get('text'), anonymous:data.has('anonymous')}), `<p class="muted">${esc(board.columns.find(c => c.id === id).label)} · Visible to others after writing ends.</p>`);
   } else if (cmd === 'edit' && note) {
     form('Edit ticket', `<label>Ticket<textarea name="text" required maxlength="600">${esc(note.text)}</textarea></label>`,
       'Save changes', data => mutate('edit', {id, text:data.get('text')}), '', button('Delete ticket', 'delete', 'danger'));
@@ -309,6 +324,49 @@ app.addEventListener('click', async event => {
     finally { if (target.isConnected) target.disabled = false; }
   } else if (cmd === 'export') exportBoard();
 });
+async function moveTicket(id, lane) {
+  await mutate('move', {id, lane});
+  flash(`Moved to ${board.columns.find(c => c.id === lane).label}`);
+}
+
+function clearDrag() {
+  dragging = null;
+  app.querySelector('.dragging')?.classList.remove('dragging');
+  app.querySelector('.drop-target')?.classList.remove('drop-target');
+}
+app.addEventListener('dragstart', event => {
+  const card = event.target.closest('[data-ticket]');
+  if (!card || writing) { event.preventDefault(); return; }
+  dragging = {id: card.dataset.ticket, lane: card.closest('[data-lane]').dataset.lane};
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('text/plain', dragging.id);
+  card.classList.add('dragging');
+});
+app.addEventListener('dragover', event => {
+  if (!dragging) return;
+  const lane = event.target.closest('[data-lane]');
+  const previous = app.querySelector('.drop-target');
+  if (previous !== lane) previous?.classList.remove('drop-target');
+  if (!lane || lane.dataset.lane === dragging.lane) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+  lane.classList.add('drop-target');
+});
+app.addEventListener('dragleave', event => {
+  const lane = event.target.closest('.drop-target');
+  if (lane && !lane.contains(event.relatedTarget)) lane.classList.remove('drop-target');
+});
+app.addEventListener('drop', async event => {
+  if (!dragging) return;
+  const lane = event.target.closest('[data-lane]')?.dataset.lane;
+  if (!lane || lane === dragging.lane) return;
+  event.preventDefault();
+  const {id} = dragging;
+  clearDrag();
+  try { await moveTicket(id, lane); }
+  catch (error) { flash(readable(error)); }
+});
+app.addEventListener('dragend', clearDrag);
 invite.onclick = showInvite;
 if (!routeCode) landing();
 else {

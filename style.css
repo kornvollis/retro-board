@@ -14,3 +14,19 @@ dialog{width:min(440px,calc(100% - 28px));max-height:calc(100% - 28px);overflow:
 @media(max-width:900px){.landing{gap:30px}.sample strong{font-size:16px}.room-head{align-items:start}.room-meta{flex-direction:column;align-items:end;gap:2px}}
 @media(max-width:680px){.mast,#app{padding-left:15px;padding-right:15px}.mast{gap:8px}.brand{font-size:19px;gap:7px}.brand img{width:31px;height:31px}.mast-end{gap:6px}.connection span{display:none}.landing{grid-template-columns:1fr;padding-top:42px}.preview{margin-bottom:12px}.room-head{display:block;padding-top:24px}.room-meta{flex-direction:row;align-items:center;margin-top:12px;gap:8px}.phase-bar,.guide{flex-wrap:wrap}.stage{padding:7px 8px}.board{grid-template-columns:1fr}.lane{min-height:0}.button,.button.small{min-height:44px}.sample{min-height:118px}.guide{margin:13px 0}}
 @media(prefers-reduced-motion:no-preference){.button{transition:background .12s,border-color .12s}}
+
+/* Column management and ticket movement. */
+.board{grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr))}
+.lane{--tint:#e5ebdf}
+.lane.keep{--tint:var(--keep)}.lane.change{--tint:var(--change)}.lane.try{--tint:var(--try)}
+.lane-head h2{overflow-wrap:anywhere}
+.column-tools{display:flex;gap:6px;align-items:center;grid-column:2;grid-row:1/3}
+.column-tools .count{flex:none}
+.rename{min-width:36px}
+.note[draggable=true]{cursor:grab}
+.note.dragging{cursor:grabbing;opacity:.55}
+.lane.drop-target{outline:2px dashed var(--green);outline-offset:2px;background:#dce9d8}
+.note-foot .cluster{gap:6px}
+select[name=lane]{display:block;width:100%;margin-top:5px;padding:10px 11px;min-height:44px;border:1px solid #a8b4a8;border-radius:6px;background:#fff;color:inherit;font:inherit}
+select[name=lane]:focus-visible{outline:2px solid #316d51;outline-offset:3px}
+@media(max-width:680px){.board{grid-template-columns:1fr}.rename{min-width:44px}}

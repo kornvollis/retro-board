@@ -14,7 +14,12 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parent
 CODE = '[A-HJ-NP-Z2-9]{8}'
 ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-LANES = ('keep', 'change', 'try')
+DEFAULT_COLUMNS = {
+    'keep': {'label': 'What worked', 'hint': 'Keep doing this.'},
+    'change': {'label': 'What got in the way', 'hint': 'Make the friction visible.'},
+    'try': {'label': 'What to try', 'hint': 'Bring an experiment.'},
+}
+MAX_COLUMNS = 9
 PHASES = ('write', 'vote', 'discuss')
 BUDGET = 5
 ASSETS = {'/': ('index.html', 'text/html'), '/style.css': ('style.css', 'text/css'),
@@ -53,6 +58,7 @@ def member(room, name, host=False):
 def snapshot(room, person):
     own = person['id']
     notes = list(room['tickets'].values())
+    columns = room.get('columns', DEFAULT_COLUMNS)
     visible = []
     for note in notes:
         mine = note['by'] == own
@@ -66,7 +72,8 @@ def snapshot(room, person):
         })
     return {**{key: room[key] for key in ('code', 'title', 'phase', 'endsAt', 'revision')},
             'you': person, 'people': list(room['people'].values()), 'tickets': visible,
-            'counts': {lane: sum(n['lane'] == lane for n in notes) for lane in LANES},
+            'columns': [{'id': key, **details} for key, details in columns.items()],
+            'counts': {lane: sum(n['lane'] == lane for n in notes) for lane in columns},
             'budget': BUDGET, 'remaining': BUDGET - sum(own in n['voters'] for n in notes),
             'actions': list(room['actions'].values())}
 
@@ -74,7 +81,8 @@ def snapshot(room, person):
 def change(room, person, data):
     op, phase = data.get('op'), room['phase']
     own = person['id']
-    if op in ('phase', 'timer', 'action', 'done') and not person['host']:
+    columns = room.get('columns', DEFAULT_COLUMNS)
+    if op in ('phase', 'timer', 'action', 'done', 'rename-column', 'add-column') and not person['host']:
         raise Problem(403, 'Only the facilitator can do that.')
     if op == 'phase':
         target = data.get('phase')
@@ -87,23 +95,45 @@ def change(room, person, data):
         if type(seconds) is not int or not 0 <= seconds <= 3600:
             raise Problem(400, 'Timer must be between 0 and 3,600 seconds.')
         room['endsAt'] = now() + seconds * 1000 if seconds else None
+    elif op in ('rename-column', 'add-column'):
+        label = text(data, 'label', 48)
+        columns = room.setdefault('columns', {key: dict(value) for key, value in DEFAULT_COLUMNS.items()})
+        if op == 'rename-column':
+            lane = text(data, 'lane', 32)
+            if lane not in columns:
+                raise Problem(400, 'Choose a valid column.')
+            # The stock hint may not make sense under a different heading.
+            if columns[lane]['label'] != label:
+                columns[lane] = {'label': label, 'hint': ''}
+        else:
+            if len(columns) >= MAX_COLUMNS:
+                raise Problem(409, 'This board already has nine columns.')
+            lane = 'c' + secrets.token_hex(8)
+            columns[lane] = {'label': label, 'hint': ''}
     elif op == 'ticket':
         if phase != 'write':
             raise Problem(409, 'Writing has ended.')
-        lane = data.get('lane')
-        if lane not in LANES:
-            raise Problem(400, 'Choose a valid lane.')
+        lane = text(data, 'lane', 32)
+        if lane not in columns:
+            raise Problem(400, 'Choose a valid column.')
         if len(room['tickets']) >= 500:
             raise Problem(409, 'This board has reached its ticket limit.')
         note_id = secrets.token_hex(8)
         room['tickets'][note_id] = {'id': note_id, 'lane': lane, 'text': text(data, 'text', 600),
                                     'name': person['name'], 'by': own, 'voters': [],
                                     'anonymous': flag(data, 'anonymous', False)}
-    elif op in ('edit', 'discard', 'vote', 'action'):
+    elif op in ('edit', 'discard', 'vote', 'action', 'move'):
         note = room['tickets'].get(text(data, 'id', 32))
         if not note:
             raise Problem(404, 'Ticket not found.')
-        if op in ('edit', 'discard'):
+        if op == 'move':
+            if note['by'] != own and not (person['host'] and phase != 'write'):
+                raise Problem(403, 'Only the author or facilitator can move a visible ticket.')
+            lane = text(data, 'lane', 32)
+            if lane not in columns:
+                raise Problem(400, 'Choose a valid column.')
+            note['lane'] = lane
+        elif op in ('edit', 'discard'):
             if note['by'] != own:
                 raise Problem(403, 'Only the author can change this ticket.')
             if phase != 'write':

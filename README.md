@@ -9,6 +9,8 @@ python3 server.py
 
 Open http://127.0.0.1:8846. Create a retro, then use **Invite team** for the room URL and join code. Use a private window to try it with a second identity on your Mac. The host and participant identities are stored in each browser; use the same browser profile and origin when returning, and don't clear its site data if you need to keep facilitator access.
 
+- Drag a ticket to another column, or use its **Move** button on touch screens or with a keyboard. Participants can move their own tickets; facilitators can move any revealed ticket. Votes and actions stay with the ticket.
+- The facilitator can rename a column with its pencil button, or use **Add column** to add one (up to nine total).
 - **Write:** teammates see their own tickets plus per-column totals until the facilitator opens voting. Optionally post without a display name. Anonymous notes aren't designed for confidential submissions: participants could infer authors from timing or context.
 - **Vote:** five dots per participant, at most one per ticket. Toggle to take a dot back. Other participants' votes are not shown before discussion.
 - **Discuss:** tickets are ranked by votes in each column. The facilitator can assign tickets as actions, mark them done and download a Markdown recap. The timer is shared and advisory; phases are changed by the facilitator.
