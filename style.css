@@ -26,7 +26,9 @@ dialog{width:min(440px,calc(100% - 28px));max-height:calc(100% - 28px);overflow:
 .note[draggable=true]{cursor:grab}
 .note.dragging{cursor:grabbing;opacity:.55}
 .lane.drop-target{outline:2px dashed var(--green);outline-offset:2px;background:#dce9d8}
+.note[data-drop-edge]::after{content:"";position:absolute;left:0;right:0;height:3px;border-radius:3px;background:var(--green);pointer-events:none}
+.note[data-drop-edge=before]::after{top:-7px}.note[data-drop-edge=after]::after{bottom:-7px}
 .note-foot .cluster{gap:6px}
-select[name=lane]{display:block;width:100%;margin-top:5px;padding:10px 11px;min-height:44px;border:1px solid #a8b4a8;border-radius:6px;background:#fff;color:inherit;font:inherit}
-select[name=lane]:focus-visible{outline:2px solid #316d51;outline-offset:3px}
+select:is([name=lane],[name=anchor]){display:block;width:100%;margin-top:5px;padding:10px 11px;min-height:44px;border:1px solid #a8b4a8;border-radius:6px;background:#fff;color:inherit;font:inherit}
+select:is([name=lane],[name=anchor]):focus-visible{outline:2px solid #316d51;outline-offset:3px}
 @media(max-width:680px){.board{grid-template-columns:1fr}.rename{min-width:44px}}

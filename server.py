@@ -55,9 +55,16 @@ def member(room, name, host=False):
     return {'code': room['code'], 'token': token}
 
 
+def ordered_tickets(room):
+    notes = list(room['tickets'].values())
+    if room['phase'] == 'discuss' and not room.get('discussion_ordered'):
+        notes.sort(key=lambda note: len(note['voters']), reverse=True)
+    return notes
+
+
 def snapshot(room, person):
     own = person['id']
-    notes = list(room['tickets'].values())
+    notes = ordered_tickets(room)
     columns = room.get('columns', DEFAULT_COLUMNS)
     visible = []
     for note in notes:
@@ -132,7 +139,22 @@ def change(room, person, data):
             lane = text(data, 'lane', 32)
             if lane not in columns:
                 raise Problem(400, 'Choose a valid column.')
+            anchor = data.get('anchor')
+            side = data.get('side', 'before')
+            if anchor is not None:
+                reference = room['tickets'].get(text(data, 'anchor', 32))
+                if (not reference or reference is note or reference['lane'] != lane
+                        or (phase == 'write' and reference['by'] != own)):
+                    raise Problem(409, 'The drop position changed. Try again.')
+                if side not in ('before', 'after'):
+                    raise Problem(400, 'Choose a valid drop position.')
+            ordered = [n['id'] for n in ordered_tickets(room) if n is not note]
+            index = len(ordered) if anchor is None else ordered.index(reference['id']) + (side == 'after')
+            ordered.insert(index, note['id'])
             note['lane'] = lane
+            room['tickets'] = {key: room['tickets'][key] for key in ordered}
+            if phase == 'discuss':
+                room['discussion_ordered'] = True
         elif op in ('edit', 'discard'):
             if note['by'] != own:
                 raise Problem(403, 'Only the author can change this ticket.')

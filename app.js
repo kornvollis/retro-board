@@ -175,12 +175,11 @@ function noteHtml(note) {
     (board.you.host && !board.actions.some(action => action.id === id) ? button('+ Action', `action:${id}`, 'small') : '');
   const movable = canMove(note);
   if (movable) control += button('Move ↗', `move:${id}`, 'small move', `aria-label="Move ticket: ${esc(note.text)}"`);
-  return `<article class="note"${movable ? ` draggable="true" data-ticket="${id}"` : ''}><p>${esc(note.text)}</p><div class="note-foot">
+  return `<article class="note" data-ticket="${id}"${movable ? ' draggable="true"' : ''}><p>${esc(note.text)}</p><div class="note-foot">
     <span class="by">${esc(author || 'Anonymous')}${mine ? ' · you' : ''}</span><div class="cluster">${control}</div></div></article>`;
 }
 function laneHtml({id: key, label, hint}) {
   const notes = board.tickets.filter(note => note.lane === key);
-  if (board.phase === 'discuss') notes.sort((a, b) => b.votes - a.votes);
   const hidden = board.counts[key] - notes.length;
   const blank = board.phase === 'write' ? 'Nothing from you yet.' : 'No tickets in this lane.';
   return `<section class="lane ${key}" data-lane="${key}" aria-labelledby="lane-${key}"><div class="lane-head">
@@ -254,8 +253,8 @@ function exportBoard() {
   if (!board.actions.length) lines.push('No action items.');
   board.actions.forEach(a => lines.push(`- [${a.done ? 'x' : ' '}] ${md(a.text)} — ${md(a.owner)}`));
   board.columns.forEach(({id: key, label}) => {
-    lines.push('', `## ${label}`);
-    board.tickets.filter(n => n.lane === key).sort((a,b) => b.votes-a.votes)
+    lines.push('', `## ${md(label)}`);
+    board.tickets.filter(n => n.lane === key)
       .forEach(n => lines.push(`- **${n.votes} ${n.votes === 1 ? 'vote' : 'votes'}** — ${md(n.text)}`));
   });
   const url = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], {type:'text/markdown;charset=utf-8'}));
@@ -282,10 +281,23 @@ app.addEventListener('click', async event => {
       column ? 'Save name' : 'Add column',
       data => mutate(column ? 'rename-column' : 'add-column', {lane:id, label:data.get('label')}));
   } else if (cmd === 'move' && note && canMove(note)) {
-    const choices = board.columns.filter(c => c.id !== note.lane);
-    form('Move ticket', `<label>Destination column<select name="lane">${choices.map(c =>
-      `<option value="${c.id}">${esc(c.label)}</option>`).join('')}</select></label>`,
-      'Move ticket', data => moveTicket(note.id, data.get('lane')), `<p class="muted">${esc(note.text)}</p>`);
+    form('Move ticket', `<label>Destination column<select name="lane">${board.columns.map(c =>
+      `<option value="${c.id}"${c.id === note.lane ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>
+      <label>Position<select name="anchor"></select></label>`, 'Move ticket',
+      data => moveTicket(note.id, {lane: data.get('lane'), anchor: data.get('anchor') || null}),
+      `<p class="muted">${esc(note.text)}</p>`);
+    const column = $('select[name=lane]', dialog);
+    const position = $('select[name=anchor]', dialog);
+    function positions() {
+      const tickets = board.tickets.filter(n => n.lane === column.value);
+      const next = column.value === note.lane ? tickets[tickets.findIndex(n => n.id === id) + 1] : null;
+      const label = text => text.replace(/\s+/g, ' ').slice(0, 64);
+      position.replaceChildren(...tickets.filter(n => n.id !== id).map(n => new Option(`Before: ${label(n.text)}`, n.id)),
+        new Option('End of column', ''));
+      position.value = next?.id || '';
+    }
+    column.onchange = positions;
+    positions();
   } else if (cmd === 'note') {
     form(`Add a ticket`, '<label>Ticket<textarea name="text" required maxlength="600" placeholder="One thought per ticket…"></textarea></label>' +
       '<label class="check"><input name="anonymous" type="checkbox"> Hide my name on this ticket</label>', 'Add ticket',
@@ -324,18 +336,38 @@ app.addEventListener('click', async event => {
     finally { if (target.isConnected) target.disabled = false; }
   } else if (cmd === 'export') exportBoard();
 });
-async function moveTicket(id, lane) {
-  await mutate('move', {id, lane});
-  flash(`Moved to ${board.columns.find(c => c.id === lane).label}`);
+async function moveTicket(id, destination) {
+  const sameColumn = board.tickets.find(n => n.id === id)?.lane === destination.lane;
+  await mutate('move', {id, ...destination});
+  flash(sameColumn ? 'Ticket reordered' : `Moved to ${board.columns.find(c => c.id === destination.lane).label}`);
 }
 
+function dropPosition(event) {
+  const lane = event.target.closest('[data-lane]');
+  if (!lane || event.target.closest('.dragging')) return null;
+  const cards = [...lane.querySelectorAll('.note:not(.dragging)')];
+  if (!cards.length && lane.dataset.lane === dragging.lane) return null;
+  const next = cards.find(card => {
+    const rect = card.getBoundingClientRect();
+    return event.clientY < rect.top + rect.height / 2;
+  });
+  return {lane, card: next || cards.at(-1), side: next ? 'before' : 'after'};
+}
+function showDropPosition(position) {
+  const active = app.querySelector('.drop-target');
+  if (active !== position?.lane) active?.classList.remove('drop-target');
+  const edge = app.querySelector('[data-drop-edge]');
+  if (edge !== position?.card) edge?.removeAttribute('data-drop-edge');
+  position?.lane.classList.add('drop-target');
+  if (position?.card) position.card.dataset.dropEdge = position.side;
+}
 function clearDrag() {
   dragging = null;
   app.querySelector('.dragging')?.classList.remove('dragging');
-  app.querySelector('.drop-target')?.classList.remove('drop-target');
+  showDropPosition(null);
 }
 app.addEventListener('dragstart', event => {
-  const card = event.target.closest('[data-ticket]');
+  const card = event.target.closest('.note[draggable=true]');
   if (!card || writing) { event.preventDefault(); return; }
   dragging = {id: card.dataset.ticket, lane: card.closest('[data-lane]').dataset.lane};
   event.dataTransfer.effectAllowed = 'move';
@@ -344,26 +376,24 @@ app.addEventListener('dragstart', event => {
 });
 app.addEventListener('dragover', event => {
   if (!dragging) return;
-  const lane = event.target.closest('[data-lane]');
-  const previous = app.querySelector('.drop-target');
-  if (previous !== lane) previous?.classList.remove('drop-target');
-  if (!lane || lane.dataset.lane === dragging.lane) return;
+  const position = dropPosition(event);
+  showDropPosition(position);
+  if (!position) return;
   event.preventDefault();
   event.dataTransfer.dropEffect = 'move';
-  lane.classList.add('drop-target');
 });
 app.addEventListener('dragleave', event => {
   const lane = event.target.closest('.drop-target');
-  if (lane && !lane.contains(event.relatedTarget)) lane.classList.remove('drop-target');
+  if (lane && !lane.contains(event.relatedTarget)) showDropPosition(null);
 });
 app.addEventListener('drop', async event => {
   if (!dragging) return;
-  const lane = event.target.closest('[data-lane]')?.dataset.lane;
-  if (!lane || lane === dragging.lane) return;
+  const position = dropPosition(event);
+  if (!position) return;
   event.preventDefault();
   const {id} = dragging;
   clearDrag();
-  try { await moveTicket(id, lane); }
+  try { await moveTicket(id, {lane: position.lane.dataset.lane, anchor: position.card?.dataset.ticket, side: position.side}); }
   catch (error) { flash(readable(error)); }
 });
 app.addEventListener('dragend', clearDrag);

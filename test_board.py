@@ -95,7 +95,8 @@ class RetroTest(unittest.TestCase):
         self.act('vote', self.guest, id=notes[0], on=False)
         self.assertEqual(self.snapshot()['remaining'], 1)
         self.act('phase', phase='discuss')
-        self.assertEqual([n['votes'] for n in self.snapshot()['tickets']], [0, 1, 1, 1, 1, 0])
+        tally = {n['id']: n['votes'] for n in self.snapshot()['tickets']}
+        self.assertEqual([tally[note] for note in notes], [0, 1, 1, 1, 1, 0])
         self.act('vote', self.guest, 409, id=notes[0], on=True)
 
     def test_actions_timer_and_restart(self):
@@ -149,6 +150,30 @@ class RetroTest(unittest.TestCase):
         self.act('move', id=note, lane='keep')
         moved = next(ticket for ticket in self.snapshot()['tickets'] if ticket['id'] == note)
         self.assertEqual((moved['id'], moved['lane'], moved['votes'], moved['author']), (note, 'keep', 1, None))
+
+    def test_reorder_tickets_within_and_between_columns(self):
+        first, second, third = [self.add(text=label, lane='keep') for label in ('First', 'Second', 'Third')]
+        self.act('move', id=third, lane='keep', anchor=first, side='before')
+        self.act('move', id=second, lane='keep', anchor=third, side='after')
+        self.assertEqual([n['id'] for n in self.snapshot(self.host)['tickets']], [third, second, first])
+        self.act('move', id=first, lane='try', anchor=third, side='before', status=409)
+        self.act('move', id=first, lane='try')
+        self.act('move', id=second, lane='try', anchor=first, side='before')
+        self.stop()
+        self.start()
+        self.act('phase', phase='vote')
+        self.assertEqual([n['id'] for n in self.snapshot()['tickets'] if n['lane'] == 'try'], [second, first])
+
+    def test_discussion_starts_ranked_then_keeps_manual_order(self):
+        first = self.add(text='First')
+        second = self.add(text='Second')
+        self.act('phase', phase='vote')
+        self.act('vote', self.guest, id=second, on=True)
+        self.act('phase', phase='discuss')
+        self.assertEqual([n['id'] for n in self.snapshot()['tickets']], [second, first])
+        self.act('move', id=first, lane='change', anchor=second, side='before')
+        result = self.snapshot()['tickets']
+        self.assertEqual([(n['id'], n['votes']) for n in result], [(first, 0), (second, 1)])
 
     def test_validation_and_room_boundaries(self):
         self.act('ticket', status=400, text='  ', lane='change')
