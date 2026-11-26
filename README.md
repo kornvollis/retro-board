@@ -22,3 +22,9 @@ To opt in on a **trusted local network**, stop the loopback process or choose an
 - `data/retro.sqlite3` stores rooms, notes, votes and actions across restarts. Back it up when the server is stopped. Use `--db PATH` for a separate instance and `--port PORT` to change the port.
 - `python3 server.py --dry-run` checks assets without binding; `curl http://127.0.0.1:8846/health` checks the live listener. Use `--verbose` for request logs.
 - `python3 -m unittest -v` runs the HTTP integration tests against a throwaway SQLite store.
+
+## Deploy on Vercel
+
+Use the Flask framework preset and connect a dedicated hosted PostgreSQL database via `DATABASE_URL` (or `POSTGRES_URL`) in the server-side environment. Vercel never uses the local SQLite file. The app creates the `rooms` table on first connection; use a database that is reserved for this app. `GET /health` verifies that the hosted database is reachable.
+
+Run `vercel --prod` from the project root once the database is connected. For a PostgreSQL integration test, install `requirements.txt` and set `RETRO_TEST_DATABASE_URL` to a disposable test database before running `python -m unittest -v test_hosted`.

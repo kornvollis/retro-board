@@ -1,0 +1,6 @@
+data/
+logs/
+.venv/
+.env*
+__pycache__/
+test_*.py

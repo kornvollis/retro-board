@@ -144,6 +144,50 @@ def init_db(path):
         db.execute('CREATE TABLE IF NOT EXISTS rooms (code TEXT PRIMARY KEY, state TEXT NOT NULL)')
 
 
+def room_api(connect, route, post, read_body, authorization, postgres=False):
+    found = re.fullmatch(r'/api/rooms/(' + CODE + r')(?:/(join|change))?', route)
+    create = post and route == '/api/rooms'
+    if not create and (not found or bool(found[2]) != post):
+        raise Problem(404, 'Page not found.')
+    data = read_body() if post else None
+    param = "%s" if postgres else "?"
+    with closing(connect()) as db, db:
+        if post and not postgres:
+            db.execute('BEGIN IMMEDIATE')
+        if create:
+            title, name = text(data, 'title', 80), text(data, 'name', 40)
+            while True:
+                code = ''.join(secrets.choice(ALPHABET) for _ in range(8))
+                room = {'code': code, 'title': title, 'phase': 'write', 'endsAt': None, 'revision': 1,
+                    'people': {}, 'tickets': {}, 'actions': {}}
+                result = member(room, name, host=True)
+                inserted = db.execute(f'INSERT INTO rooms VALUES ({param}, {param}) ON CONFLICT DO NOTHING',
+                                      (code, json.dumps(room)))
+                if inserted.rowcount == 1:
+                    return result
+        code, op = found.groups()
+        lock = ' FOR UPDATE' if post and postgres else ''
+        row = db.execute(f'SELECT state FROM rooms WHERE code={param}{lock}', (code,)).fetchone()
+        if row is None:
+            raise Problem(404, 'Room not found. Check the invite code.')
+        room = json.loads(row[0])
+        token = authorization.removeprefix('Bearer ')
+        person = room['people'].get(token)
+        if op == 'join':
+            if len(room['people']) >= 100:
+                raise Problem(409, 'This room is full.')
+            result = member(room, text(data, 'name', 40))
+        elif person is None:
+            raise Problem(401, 'Join the room to view the board.')
+        elif not post:
+            return snapshot(room, person)
+        else:
+            change(room, person, data)
+        room['revision'] += 1
+        db.execute(f'UPDATE rooms SET state={param} WHERE code={param}', (json.dumps(room), code))
+        return result if op == 'join' else snapshot(room, person)
+
+
 def make_server(host, port, path, verbose=False):
     init_db(path)
 
@@ -182,45 +226,8 @@ def make_server(host, port, path, verbose=False):
             return data
 
         def api(self, route, post):
-            found = re.fullmatch(r'/api/rooms/(' + CODE + r')(?:/(join|change))?', route)
-            create = post and route == '/api/rooms'
-            if not create and (not found or bool(found[2]) != post):
-                raise Problem(404, 'Page not found.')
-            data = self.body() if post else None
-            with closing(sqlite3.connect(path, timeout=5)) as db, db:
-                if post:
-                    db.execute('BEGIN IMMEDIATE')
-                if create:
-                    title, name = text(data, 'title', 80), text(data, 'name', 40)
-                    while True:
-                        code = ''.join(secrets.choice(ALPHABET) for _ in range(8))
-                        if not db.execute('SELECT 1 FROM rooms WHERE code=?', (code,)).fetchone():
-                            break
-                    room = {'code': code, 'title': title, 'phase': 'write', 'endsAt': None, 'revision': 1,
-                            'people': {}, 'tickets': {}, 'actions': {}}
-                    result = member(room, name, host=True)
-                    db.execute('INSERT INTO rooms VALUES (?, ?)', (code, json.dumps(room)))
-                    return result
-                code, op = found.groups()
-                row = db.execute('SELECT state FROM rooms WHERE code=?', (code,)).fetchone()
-                if row is None:
-                    raise Problem(404, 'Room not found. Check the invite code.')
-                room = json.loads(row[0])
-                token = self.headers.get('Authorization', '').removeprefix('Bearer ')
-                person = room['people'].get(token)
-                if op == 'join':
-                    if len(room['people']) >= 100:
-                        raise Problem(409, 'This room is full.')
-                    result = member(room, text(data, 'name', 40))
-                elif person is None:
-                    raise Problem(401, 'Join the room to view the board.')
-                elif not post:
-                    return snapshot(room, person)
-                else:
-                    change(room, person, data)
-                room['revision'] += 1
-                db.execute('UPDATE rooms SET state=? WHERE code=?', (json.dumps(room), code))
-                return result if op == 'join' else snapshot(room, person)
+            return room_api(lambda: sqlite3.connect(path, timeout=5), route, post, self.body,
+                            self.headers.get('Authorization', ''))
 
         def json(self, status, value):
             self.send(status, json.dumps(value).encode())
